@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Майстер</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef0f6;--card:#fff;--ink:#1d2140;--acc:#5b4bc4}
+@media(prefers-color-scheme:dark){:root{--bg:#161a30;--card:#222745;--ink:#e8e9f5;--acc:#a99bff}}
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:17px/1.5 Georgia,serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header,form{display:flex;gap:8px;padding:8px 12px;align-items:center}
+header b{flex:1}
+#chat{flex:1;overflow:auto;padding:12px}
+#chat p{white-space:pre-wrap;margin:0 0 14px}
+#chat pre{white-space:pre-wrap;font:13px/1.45 ui-monospace,monospace;overflow-x:auto;background:var(--card);padding:8px;margin:0 0 14px}
+#chat .me{background:var(--card);border-left:3px solid var(--acc);padding:8px 12px}
+button,input,textarea{font:16px system-ui;color:var(--ink);background:var(--card);border:1px solid var(--acc);border-radius:8px;padding:9px}
+textarea{width:100%;flex:1}
+dialog{width:92%;background:var(--bg);color:var(--ink);border:1px solid var(--acc)}
+dialog label{display:block;margin-bottom:10px;font:14px system-ui}
+dialog input{width:100%}
+#card{white-space:pre-wrap;font:13px/1.45 ui-monospace,monospace}
+</style>
+</head>
+<body>
+<header><b>Майстер</b><span id="st"></span><button id="heroB">Герой</button><button id="cfg">⚙</button></header>
+<div id="chat"></div>
+<form id="f"><textarea id="msg" rows="2" placeholder="Що робиш?"></textarea><button id="go">Хід</button></form>
+<dialog id="dlg">
+<label>Ключ Groq<input id="groq" type="password"></label>
+<label>Ключ OpenRouter<input id="key" type="password"></label>
+<label>Репозиторій<input id="repo" autocapitalize="off"></label>
+<label>Токен GitHub<input id="gh" type="password"></label>
+<label>Додатки до правил<textarea id="world" rows="4"></textarea></label>
+<button id="save">Зберегти</button> <button id="reset">Нова гра</button>
+</dialog>
+<dialog id="new"><label>Ім’я<input id="hn"></label><label>Раса<input id="hr" value="Людина"></label><label>Вік<input id="ha" type="number" value="20"></label><label>Хто ти<textarea id="hd" rows="3"></textarea></label><button id="start">Почати</button></dialog>
+<dialog id="hero"><pre id="card"></pre><div id="up"></div><button id="close">Закрити</button></dialog>
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const keep=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{status('пам’ять телефона повна')}};
+const status=t=>$('st').textContent=t;
+const GQ='https://api.groq.com/openai/v1/chat/completions',OR='https://openrouter.ai/api/v1/chat/completions';
+const MODELS=[['groq',GQ,'openai/gpt-oss-120b',{reasoning_effort:'low'}],['groq',GQ,'qwen/qwen3.8-27b',{reasoning_effort:'none'}],['key',OR,'z-ai/glm-5.3:free'],['key',OR,'nvidia/nemotron-3-ultra-550b-a55b:free'],['key',OR,'google/gemma-4-31b-it:free']];
+const ST={str:'СИЛ',agi:'СПР',int:'ІНТ',wis:'МДР',vit:'ВИТ'},RANKS=['F','E','D','C','B','A','S','SS'];
+let c=load('cfg',{key:'',repo:'',gh:''}),s=load('game2',{world:'',hero:null,log:[],time:0});
+let RULES='',synced=false,busy=false;const wait={};
+const rnd=n=>1+Math.floor(Math.random()*n);
+const need=l=>l<=20?100*l:Math.round(100*l*l/20);
+const max=h=>({hp:h.vit*7+h.lvl*15,mp:h.int*4+h.wis*2+h.lvl*5,sta:50+h.vit*5});
+const coins=m=>`${Math.floor(m/10000)}з ${Math.floor(m/100)%100}с ${m%100}м`;
+const list=a=>a.length?a.map(x=>'║   • '+x).join('\n'):'║   • —';
+
+function card(){const h=s.hero,m=max(h);return `╔═ СТАН ═════════════
+║ ${h.name} · ${h.race} · ${h.age} р.
+║ Ранг: F · Рів. ${h.lvl}
+║ HP ${h.hp}/${m.hp}  MP ${h.mp}/${m.mp}  Витривалість ${h.sta}/${m.sta}
+║ Фіз.захист: ${Math.max(0,Math.floor((h.vit-5)/3))}  Маг.захист: ${Math.max(0,Math.floor((h.wis-5)/3))}
+║ Швидкість: ${h.agi}  Крит.шанс: ${Math.min(50,3+Math.floor(h.agi/3))}%
+║ ${Object.entries(ST).map(([k,n])=>n+' '+h[k]).join('  ')}
+║ Очки характеристик: ${h.points}
+║ Монети: ${coins(h.coins)}
+║ Досвід: ${h.xp}/${need(h.lvl)} · Карма: ${h.karma}
+║ Навички:
+${list(h.skills.map(k=>k.n+' ['+RANKS[Math.min(7,Math.floor(k.u/15))]+']'))}
+║ Інвентар:
+${list(h.inv)}
+║ Завдання:
+${list(h.quests)}
+║ Зобов’язання:
+${list(h.debts)}
+║ Стан: ${h.status}
+║ ${h.place} | День ${1+Math.floor(h.min/1440)}, ${String(Math.floor(h.min/60)%24).padStart(2,'0')}:${String(h.min%60).padStart(2,'0')}
+╚════════════════════`}
+
+function apply(d){
+  const h=s.hero,sys=[],num=x=>Math.round(Number(x))||0,arr=x=>[].concat(x||[]).filter(Boolean).map(String);
+  const xp=Math.max(0,Math.min(num(d.xp),Math.round(need(h.lvl)*.35)));
+  if(xp){h.xp+=xp;sys.push(`[XP: +${xp}]`,`[Досвід: ${h.xp}/${need(h.lvl)}]`)}
+  while(h.xp>=need(h.lvl)){h.xp-=need(h.lvl);const a=max(h);h.lvl++;h.points+=5;const b=max(h);h.hp=b.hp;h.mp=b.mp;sys.push(`[LEVEL UP: ${h.lvl}]`,`[HP: +${b.hp-a.hp} → ${b.hp}/${b.hp}]`,`[MP: +${b.mp-a.mp} → ${b.mp}/${b.mp}]`,'[Очки характеристик: +5]')}
+  const m=max(h);
+  for(const k of['hp','mp','sta'])h[k]=Math.max(0,Math.min(m[k],h[k]+num(d[k])));
+  h.coins=Math.max(0,h.coins+num(d.coins));h.karma+=num(d.karma);
+  const change=(key,add,del)=>{h[key]=h[key].filter(x=>!arr(del).includes(x)).concat(arr(add).filter(x=>!h[key].includes(x)))};
+  change('inv',d.add,d.remove);change('quests',d.quest_add,d.quest_done);change('debts',d.debt_add,d.debt_done);
+  if(d.skill&&h.skills.length<h.lvl+2&&!h.skills.some(k=>k.n===d.skill)){h.skills.push({n:String(d.skill),u:0});sys.push(`[Система] Нова навичка: ${d.skill}`)}
+  const used=h.skills.find(k=>k.n===d.used);if(used&&++used.u%15===0)sys.push(`[Система] Ранг навички «${used.n}» зріс`);
+  Object.assign(h.npc,d.npc);
+  if(d.note)h.notes=h.notes.concat(String(d.note)).slice(-60);
+  if(d.place)h.place=String(d.place);
+  if(d.status)h.status=String(d.status);
+  h.min+=Math.max(0,num(d.minutes));
+  if(h.hp<=0)sys.push('[Система] Герой загинув. Почни нову гру в ⚙.');
+  return sys;
+}
+
+function add(m){const p=document.createElement('div');if(m.role==='user')p.className='me';
+  m.content.split('```').forEach((t,i)=>{if(!t.trim())return;const e=document.createElement(i%2?'pre':'p');e.textContent=t.trim().replace(/\*\*/g,'');p.append(e)});
+  $('chat').append(p);p.scrollIntoView()}
+function draw(){$('chat').textContent='';s.log.slice(-30).forEach(m=>add({role:m.role,content:m.show||m.content}))}
+
+async function ask(messages){
+  const errs=[];
+  for(const [k,url,model,extra] of MODELS){
+    if(!c[k]||Date.now()<(wait[model]||0))continue;
+    try{
+      const send=x=>fetch(url,{method:'POST',headers:{Authorization:'Bearer '+c[k],'Content-Type':'application/json'},body:JSON.stringify({model,messages,temperature:.5,...x}),signal:AbortSignal.timeout(120000)});
+      let r=await send(extra);if(r.status===400&&extra)r=await send();
+      const d=await r.json();
+      const t=d.choices?.[0]?.message?.content?.replace(/<think>[\s\S]*?<\/think>/g,'').trim();
+      if(t)return [t,model.split('/')[1]];
+      if(r.status===429)wait[model]=Date.now()+(k==='groq'?6e4:18e5);
+      errs.push(model+': '+r.status+' '+(d.error?.message||'порожньо').slice(0,120));
+    }catch(e){errs.push(model+': '+e.message)}
+  }
+  throw new Error(errs.join('\n')||'Немає ключа або всі моделі на паузі, зачекай хвилину');
+}
+
+const gh=(accept,opt={})=>fetch(`https://api.github.com/repos/${c.repo}/contents/save2.json`,{cache:'no-store',...opt,headers:{Authorization:'Bearer '+c.gh,Accept:accept}});
+async function pull(){
+  synced=false;if(!c.gh||!c.repo)return;
+  try{const r=await gh('application/vnd.github.raw+json');
+    if(r.ok){const x=await r.json();if(x.time>s.time){s=x;keep('game2',s);draw()}}else if(r.status!==404)throw 0;
+    synced=true;status('хмара ✓')}catch{status('хмара недоступна')}
+}
+async function push(){
+  s.time=Date.now();keep('game2',s);
+  if(!synced)return;
+  try{const old=await gh('application/vnd.github.object+json');
+    if(!old.ok&&old.status!==404)throw 0;
+    const sha=old.ok?(await old.json()).sha:undefined;
+    let bin='';for(const b of new TextEncoder().encode(JSON.stringify(s)))bin+=String.fromCharCode(b);
+    const r=await gh('application/vnd.github+json',{method:'PUT',body:JSON.stringify({message:'save [skip ci]',content:btoa(bin),sha})});
+    if(!r.ok)throw 0}catch{status('не збереглося в хмару')}
+}
+
+function split(raw){
+  const m=raw.match(/\{\s*"(xp|hp|mp|sta|coins|add|minutes)"/);
+  if(!m)return [raw.replace(/###/g,''),null];
+  let data=null;try{data=JSON.parse(raw.slice(m.index,raw.lastIndexOf('}')+1))}catch{}
+  return [raw.slice(0,m.index).replace(/###|```(json)?/g,''),data];
+}
+
+async function turn(text){
+  if(busy)return;busy=true;$('go').disabled=true;add({role:'user',content:text});status('майстер думає…');
+  try{
+    if(!RULES){const p=await fetch('prompt.txt',{cache:'no-cache'});if(!p.ok)throw new Error('Немає prompt.txt');RULES=await p.text()}
+    const h=s.hero,d=rnd(20);
+    const rolls=Object.entries(ST).map(([k,n])=>n+' '+(d+Math.floor((h[k]-5)/2))).join(', ');
+    const {notes,npc,...now}=h;
+    const [raw,who]=await ask([
+      {role:'system',content:`${RULES}\n${s.world}\nГЕРОЙ: ${JSON.stringify(now)}\nДо рівня треба досвіду: ${need(h.lvl)}\nNPC: ${JSON.stringify(Object.fromEntries(Object.entries(npc).slice(-15)))}\nПАМ'ЯТЬ: ${notes.slice(-20).join(' | ')}`},
+      ...s.log.slice(-6).map(m=>({role:m.role,content:m.content})),
+      {role:'user',content:`${text}\n[d20=${d}; суми: ${rolls}]`}]);
+    const [story,data]=split(raw);
+    const sys=data?apply(data):['[Система] Майстер не передав зміни, цифри не змінено.'];
+    const show=`${story.trim()}\n\`\`\`\n${card()}\n\`\`\`\n${sys.join('\n')}`;
+    s.log.push({role:'user',content:text},{role:'assistant',content:story.trim(),show});s.log=s.log.slice(-100);
+    add({role:'assistant',content:show});status('🎲 '+d+' '+who);await push();
+  }catch(x){draw();$('msg').value=text;status('помилка');alert(x.message)}
+  busy=false;$('go').disabled=false;
+}
+
+$('f').onsubmit=e=>{e.preventDefault();const t=$('msg').value.trim();if(!s.hero){$('new').showModal();return}if(!t||busy)return;if(s.hero.hp<=0)return alert('Герой загинув. Почни нову гру в ⚙.');$('msg').value='';turn(t)};
+$('start').onclick=()=>{
+  const name=$('hn').value.trim();if(!name)return;
+  const stat=()=>4+rnd(4);
+  const h={name,race:$('hr').value,age:+$('ha').value||20,str:stat(),agi:stat(),int:stat(),wis:stat(),vit:stat(),lvl:1,xp:0,points:0,coins:rnd(80),karma:0,inv:[],skills:[],quests:[],debts:[],npc:{},notes:[],place:'Невідомо',status:'здоровий',min:480};
+  Object.assign(h,max(h));s={world:s.world,hero:h,log:[],time:Date.now()};
+  $('new').close();draw();
+  turn(`Почати гру. Про героя: ${$('hd').value}. Дай стартову ситуацію в конкретному місці з кількома можливостями, додай у add звичайні речі героя і вкажи place.`);
+};
+function showHero(){
+  if(!s.hero){$('new').showModal();return}
+  $('card').textContent=card();$('up').textContent='';
+  if(s.hero.points)for(const[k,n]of Object.entries(ST)){const b=document.createElement('button');b.textContent='+1 '+n;b.onclick=async()=>{if(!s.hero.points||busy)return;s.hero[k]++;s.hero.points--;showHero();await push()};$('up').append(b)}
+  if(!$('hero').open)$('hero').showModal();
+}
+$('heroB').onclick=showHero;$('close').onclick=()=>$('hero').close();
+$('cfg').onclick=()=>{for(const k of['groq','key','repo','gh'])$(k).value=c[k]||'';$('world').value=s.world;$('dlg').showModal()};
+$('save').onclick=async()=>{for(const k of['groq','key','repo','gh'])c[k]=$(k).value.trim();keep('cfg',c);const w=$('world').value;$('dlg').close();await pull();if(w!==s.world){s.world=w;await push()}};
+$('reset').onclick=()=>{if(confirm('Нова гра? Стару буде замінено.')){$('dlg').close();$('new').showModal()}};
+draw();pull();
+</script>
+</body>
+</html>
